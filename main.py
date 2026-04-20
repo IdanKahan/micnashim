@@ -25,6 +25,7 @@ send_time = datetime.time(hour=6, minute=0, tzinfo=israel_tz)
 # Event listener for bot's on_ready event
 @bot.event
 async def on_ready():
+    await bot.tree.sync()  # Required to sync hybrid/slash commands with Discord
     print(f'{bot.user.name} has connected to Discord!')
     
     # Start tasks only if they aren't already running (prevents reconnect crashes)
@@ -34,8 +35,10 @@ async def on_ready():
         status_updater.start()
 
 # Command to display the weather video manually
-@bot.command()
-async def shorts(ctx):
+@bot.hybrid_command(name="shorts", description="Manually get the shorts forecast for tomorrow")
+async def shorts(ctx: commands.Context):
+    await ctx.defer()  # Acknowledge the command so it doesn't timeout while fetching the API
+
     # Fetch weather data for the next day
     weather_data = get_weather(next_day=True)
 
@@ -53,11 +56,11 @@ async def shorts(ctx):
         
     video_path = get_video_path(average_temp)
 
-    # Send the video as a message
+    # Combine text and video into a single message for a clean hybrid command response
     formatted_date = datetime.datetime.strptime(forecast_date, "%Y-%m-%d").strftime("%d/%m/%Y")
-    await ctx.send(f"{formatted_date}")
-    await ctx.send(f"Average temperature: {average_temp:.2f}°C")  # Debugging statement
-    await ctx.send(file=discord.File(video_path))
+    message_text = f"**{formatted_date}**\nAverage temperature: {average_temp:.2f}°C"
+    
+    await ctx.send(content=message_text, file=discord.File(video_path))
 
 
 # Function to fetch weather data from WeatherAPI
@@ -70,7 +73,7 @@ def get_weather(next_day=False):
     data = response.json()
 
     # Print the JSON response for debugging
-    print(data)
+    # print(data) # Uncomment to see the raw JSON in your logs
 
     return data
 
