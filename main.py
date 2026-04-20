@@ -1,8 +1,8 @@
 import discord
 from discord.ext import commands, tasks
 import requests
-import asyncio
-from datetime import datetime, timedelta
+import datetime
+import pytz  # Handles Israel Daylight Saving Time perfectly
 import os
 from webserver import keep_alive
 
@@ -17,14 +17,23 @@ intents = discord.Intents().all()
 # Initialize bot with intents
 bot = commands.Bot(command_prefix='/', intents=intents)
 
+# Set Israel Timezone
+israel_tz = pytz.timezone('Asia/Jerusalem')
+# Set the exact time to send the message (06:00 AM Israel time)
+send_time = datetime.time(hour=6, minute=0, tzinfo=israel_tz)
+
 # Event listener for bot's on_ready event
 @bot.event
 async def on_ready():
     print(f'{bot.user.name} has connected to Discord!')
-    # Start the daily shorts task
-    daily_shorts.start()
+    
+    # Start tasks only if they aren't already running (prevents reconnect crashes)
+    if not daily_shorts.is_running():
+        daily_shorts.start()
+    if not status_updater.is_running():
+        status_updater.start()
 
-# Command to display the weather video
+# Command to display the weather video manually
 @bot.command()
 async def shorts(ctx):
     # Fetch weather data for the next day
@@ -37,13 +46,19 @@ async def shorts(ctx):
 
     # Determine the average temperature for the afternoon the next day
     average_temp, forecast_date = get_afternoon_average_temp(weather_data, next_day=True)
+    
+    if average_temp is None:
+        await ctx.send("Error: Could not calculate average temperature.")
+        return
+        
     video_path = get_video_path(average_temp)
 
     # Send the video as a message
-    formatted_date = datetime.strptime(forecast_date, "%Y-%m-%d").strftime("%d/%m/%Y")
+    formatted_date = datetime.datetime.strptime(forecast_date, "%Y-%m-%d").strftime("%d/%m/%Y")
     await ctx.send(f"{formatted_date}")
     await ctx.send(f"Average temperature: {average_temp:.2f}°C")  # Debugging statement
     await ctx.send(file=discord.File(video_path))
+
 
 # Function to fetch weather data from WeatherAPI
 def get_weather(next_day=False):
@@ -96,15 +111,32 @@ def get_video_path(temperature):
         print("Selected video: cold.mp4")  # Debugging statement
         return "cold.mp4"  # Local path to the "cold" video
 
-# Task to send the video every day at 4 AM UTC
-@tasks.loop(hours=24)
-async def daily_shorts():
-    now = datetime.utcnow()
-    target_time = datetime.combine(now.date(), datetime.strptime("04:00:00", "%H:%M:%S").time())
-    if now > target_time:
-        target_time += timedelta(days=1)
-    await asyncio.sleep((target_time - now).total_seconds())
 
+# Background Task 1: Update the bot's status with a countdown every minute
+@tasks.loop(minutes=1)
+async def status_updater():
+    now = datetime.datetime.now(israel_tz)
+    target_time = now.replace(hour=6, minute=0, second=0, microsecond=0)
+    
+    # If it's already past 6:00 AM today, target 6:00 AM tomorrow
+    if now >= target_time:
+        target_time += datetime.timedelta(days=1)
+        
+    time_left = target_time - now
+    
+    # Calculate hours and minutes remaining
+    hours, remainder = divmod(int(time_left.total_seconds()), 3600)
+    minutes, _ = divmod(remainder, 60)
+    
+    status_message = f"Next update in {hours}h {minutes}m"
+    
+    # Change the bot's status
+    await bot.change_presence(activity=discord.Activity(type=discord.ActivityType.watching, name=status_message))
+
+
+# Background Task 2: Send the video exactly at 6:00 AM Israel time
+@tasks.loop(time=send_time)
+async def daily_shorts():
     channel = bot.get_channel(CHANNEL_ID)
     if channel:
         # Fetch weather data for today
@@ -117,12 +149,18 @@ async def daily_shorts():
 
         # Determine the average temperature for the afternoon
         average_temp, forecast_date = get_afternoon_average_temp(weather_data)
+        
+        if average_temp is None:
+            print("Error: Could not calculate daily average temperature.")
+            return
+            
         video_path = get_video_path(average_temp)
 
         # Send the video as a message with the specified text
-        formatted_date = datetime.strptime(forecast_date, "%Y-%m-%d").strftime("%d/%m/%Y")
+        formatted_date = datetime.datetime.strptime(forecast_date, "%Y-%m-%d").strftime("%d/%m/%Y")
         await channel.send(f"{formatted_date}")
         await channel.send(file=discord.File(video_path))
+
 
 # Keep the bot alive with a webserver
 keep_alive()
