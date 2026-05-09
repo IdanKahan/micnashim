@@ -2,7 +2,8 @@ import discord
 from discord.ext import commands, tasks
 import requests
 import datetime
-import pytz  # Handles Israel Daylight Saving Time perfectly
+import pytz
+from zoneinfo import ZoneInfo
 import os
 from webserver import keep_alive
 
@@ -20,7 +21,9 @@ bot = commands.Bot(command_prefix='/', intents=intents)
 # Set Israel Timezone
 israel_tz = pytz.timezone('Asia/Jerusalem')
 # Set the exact time to send the message (06:00 AM Israel time)
-send_time = datetime.time(hour=6, minute=0, tzinfo=israel_tz)
+# zoneinfo must be used here — pytz zones attached to datetime.time use LMT offsets,
+# causing discord.py to compute the wrong fire time.
+send_time = datetime.time(hour=6, minute=0, tzinfo=ZoneInfo('Asia/Jerusalem'))
 
 # Event listener for bot's on_ready event
 @bot.event
@@ -159,10 +162,11 @@ async def daily_shorts():
             
         video_path = get_video_path(average_temp)
 
-        # Send the video as a message with the specified text
         formatted_date = datetime.datetime.strptime(forecast_date, "%Y-%m-%d").strftime("%d/%m/%Y")
-        await channel.send(f"{formatted_date}")
-        await channel.send(file=discord.File(video_path))
+        if not os.path.exists(video_path):
+            await channel.send(f"**{formatted_date}**\nAverage temperature: {average_temp:.2f}°C\n(Video file `{video_path}` is missing from the server.)")
+            return
+        await channel.send(content=f"**{formatted_date}**\nAverage temperature: {average_temp:.2f}°C", file=discord.File(video_path))
 
 
 # Keep the bot alive with a webserver
